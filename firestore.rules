@@ -1,0 +1,64 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed(){return request.auth != null;}
+  function me(){return request.auth.uid;}
+  function short(s,n){return s is string && s.size()>0 && s.size()<=n;}
+  function member(t){return signed() && me() in get(/databases/$(database)/documents/threads/$(t)).data.members;}
+  match /users/{u}/devices/{device}{
+    allow read,delete: if signed() && me()==u;
+    allow create,update: if signed() && me()==u && request.resource.data.keys().hasOnly(['token']) && request.resource.data.token==device;
+  }
+  match /listings/{id}{
+   allow read: if signed();
+   allow create: if signed() && request.resource.data.keys().hasOnly(['owner','name','book','title','wants','wantedTitle','condition','photo','status','reservedBy'])
+    && request.resource.data.owner==me() && request.resource.data.status=='open' && request.resource.data.reservedBy==''
+    && short(request.resource.data.name,100) && short(request.resource.data.title,500) && short(request.resource.data.wantedTitle,500)
+    && short(request.resource.data.book,100) && short(request.resource.data.wants,100) && request.resource.data.book!=request.resource.data.wants
+    && request.resource.data.condition in ['Like new','Good','Well loved']
+    && request.resource.data.photo in ['', 'covers/'+me()+'/'+id+'.jpg'];
+   allow update: if signed() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reservedBy'])
+    && ((resource.data.status=='open' && resource.data.owner!=me() && request.resource.data.status=='reserved' && request.resource.data.reservedBy==me())
+    || (resource.data.reservedBy==me() && request.resource.data.status=='open' && request.resource.data.reservedBy==''));
+   allow delete: if signed() && resource.data.owner==me() && resource.data.status=='open';
+  }
+  match /profiles/{u}{
+   allow read: if signed();
+   allow create,update: if signed() && me()==u && request.resource.data.keys().hasOnly(['name']) && short(request.resource.data.name,100);
+  }
+  match /threads/{t}{
+   allow read: if signed() && me() in resource.data.members;
+   function copy(i){return get(/databases/$(database)/documents/listings/$(request.resource.data.copies[i])).data;}
+   function circle(){
+    let d=request.resource.data;
+    return d.keys().hasOnly(['members','copies','names']) && d.members.size()==3 && d.members.toSet().size()==3 && d.copies.size()==3
+      && t=='circle_'+d.copies[0]+'_'+d.copies[1]+'_'+d.copies[2]
+      && d.members==[copy(0).owner,copy(1).owner,copy(2).owner] && me() in d.members
+      && copy(0).status=='open' && copy(1).status=='open' && copy(2).status=='open'
+      && ((copy(0).wants==copy(1).book && copy(1).wants==copy(2).book && copy(2).wants==copy(0).book)
+      || (copy(0).wants==copy(2).book && copy(2).wants==copy(1).book && copy(1).wants==copy(0).book));
+   }
+   allow create: if signed() && ((request.resource.data.keys().hasOnly(['members']) && request.resource.data.members is list
+    && request.resource.data.members.size()==2 && me() in request.resource.data.members && request.resource.data.members[0]!=request.resource.data.members[1]
+    && t==request.resource.data.members[0]+'_'+request.resource.data.members[1]) || circle());
+   allow update: if member(t) && request.resource.data==resource.data;
+   match /messages/{id}{
+    allow read: if member(t);
+    allow create: if member(t) && request.resource.data.keys().hasOnly(['sender','body','at']) && request.resource.data.sender==me()
+      && short(request.resource.data.body,2000) && request.resource.data.at==request.time;
+   }
+   match /calls/{c}{
+    allow read: if member(t);
+    allow create: if member(t) && request.resource.data.keys().hasOnly(['caller','offer','state','at']) && request.resource.data.caller==me()
+      && request.resource.data.state=='ringing' && request.resource.data.at==request.time;
+    allow update: if member(t) && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','answer'])
+      && resource.data.caller!=me() && resource.data.state=='ringing' && request.resource.data.state=='active')
+      || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state']) && request.resource.data.state=='ended'));
+    match /ice/{i}{
+     allow read: if member(t);
+     allow create: if member(t) && request.resource.data.sender==me() && request.resource.data.keys().hasOnly(['sender','candidate','sdpMid','sdpMLineIndex']);
+    }
+   }
+  }
+ }
+}
