@@ -23,7 +23,7 @@ class MainActivity : FlutterActivity() {
                             result.error("tag", "Invalid release version", null)
                         } else {
                             val uri = Uri.Builder().scheme("https").authority("github.com")
-                                .appendPath("eyadu7040").appendPath("ShelfCircle").appendPath("releases")
+                                .appendPath("eyadu7010-sys").appendPath("BookSwap").appendPath("releases")
                                 .appendPath("download").appendPath(tag).appendPath("ShelfCircle.apk").build()
                             try {
                                 startActivity(Intent(Intent.ACTION_VIEW, uri))

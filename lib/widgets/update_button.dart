@@ -20,7 +20,7 @@ class _UpdateButtonState extends State<UpdateButton> {
     try {
       final installed = await platform.invokeMethod<int>('installedBuild');
       final reply = await http
-          .get(Uri.https('api.github.com', '/repos/eyadu7040/ShelfCircle/releases/latest'))
+          .get(Uri.https('api.github.com', '/repos/eyadu7010-sys/BookSwap/releases/latest'))
           .timeout(const Duration(seconds: 15));
       if (reply.statusCode != 200) throw const FormatException();
       final release = jsonDecode(reply.body) as Map<String, dynamic>;
