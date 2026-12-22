@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -124,11 +125,12 @@ class _CatalogState extends State<CatalogScreen> {
             ),
           ),
         ),
-        TextButton.icon(
-          onPressed: scanning ? null : scan,
-          icon: const Icon(Icons.document_scanner_outlined),
-          label: Text(scanning ? 'Reading cover…' : 'Scan a book cover'),
-        ),
+        if (!kIsWeb)
+          TextButton.icon(
+            onPressed: scanning ? null : scan,
+            icon: const Icon(Icons.document_scanner_outlined),
+            label: Text(scanning ? 'Reading cover…' : 'Scan a book cover'),
+          ),
         if (busy) const LinearProgressIndicator(),
         if (error.isNotEmpty)
           ListTile(

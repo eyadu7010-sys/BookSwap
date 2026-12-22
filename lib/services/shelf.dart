@@ -1,4 +1,5 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -14,13 +15,13 @@ final listingsProvider = StreamProvider<List<Listing>>(
       .map((s) => s.docs.map((d) => Listing.fromJson(d.id, d.data())).toList()),
 );
 String get uid => FirebaseAuth.instance.currentUser!.uid;
-Future<void> publish(Book have, Book want, String condition, File? image) async {
+Future<void> publish(Book have, Book want, String condition, Uint8List? image) async {
   final doc = db.collection('listings').doc();
   final path = 'covers/$uid/${doc.id}.jpg';
   if (image != null)
     await FirebaseStorage.instance
         .ref(path)
-        .putFile(image, SettableMetadata(contentType: 'image/jpeg'));
+        .putData(image, SettableMetadata(contentType: 'image/jpeg'));
   await doc.set({
     'owner': uid,
     'name': FirebaseAuth.instance.currentUser!.displayName ?? 'Reader',
@@ -55,11 +56,10 @@ Future<String> threadFor(String peer) async {
 DocumentReference<Map<String, dynamic>> device(String user, String token) =>
     db.collection('users').doc(user).collection('devices').doc(token);
 
-Future<void> saveToken(String user, String token) => device(user, token).set({'token': token});
-
 Future<void> signOut() async {
   const limit = Duration(seconds: 3);
   try {
+    if (kIsWeb) return;
     final token = await FirebaseMessaging.instance.getToken().timeout(limit);
     if (token != null) await device(uid, token).delete().timeout(limit);
   } finally {
@@ -67,11 +67,19 @@ Future<void> signOut() async {
   }
 }
 
-Future<void> registerPush(String user) async {
-  await FirebaseMessaging.instance.requestPermission();
-  final token = await FirebaseMessaging.instance.getToken();
-  if (token != null && FirebaseAuth.instance.currentUser?.uid == user)
-    await saveToken(user, token);
+Future<void> registerPush(String user, [String? token]) async {
+  if (token == null) {
+    final messaging = FirebaseMessaging.instance;
+    final settings = await messaging.requestPermission();
+    if (settings.authorizationStatus == AuthorizationStatus.denied) {
+      throw StateError('Enable notifications in Android settings.');
+    }
+    token = await messaging.getToken();
+    if (token == null) throw StateError('Missing push token');
+  }
+  if (FirebaseAuth.instance.currentUser?.uid == user) {
+    await device(user, token).set({'token': token});
+  }
 }
 
 Future<void> syncReaderName() async {

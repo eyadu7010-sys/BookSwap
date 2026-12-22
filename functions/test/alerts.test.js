@@ -30,18 +30,25 @@ function harness(deviceIds, responses = []) {
   };
   const context = {exports:{},require: name => modules[name]};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../index.js'),'utf8'),context);
-  const event = {params:{thread:'ana_bo'},data:{get:()=>'ana'}};
+  const event = {params:{thread:'ana_bo',id:'event1'},data:{get:()=>'ana'}};
   return {handlers:context.exports,event,deliveries,removed};
 }
 test('message notifies only peer devices without revealing message content',async()=>{
   const h=harness(['one']); await h.handlers.messageAlert(h.event);
   assert.equal(h.deliveries[0].tokens[0],'one');
   assert.equal(h.deliveries[0].data.thread,'ana_bo');
+  assert.equal(h.deliveries[0].data.recipient,'bo');
+  assert.equal(h.deliveries[0].data.eventId,'event1');
+  assert.equal(h.deliveries[0].android.notification.channelId,'messages');
+  assert.equal(h.deliveries[0].android.priority,'high');
   assert.equal(h.deliveries[0].notification.body,'A reader sent you a message.');
 });
 test('call notification identifies a video invitation',async()=>{
   const h=harness(['one']);await h.handlers.callAlert(h.event);
   assert.match(h.deliveries[0].notification.body,/call/);
+  assert.equal(h.deliveries[0].data.kind,'call');
+  assert.equal(h.deliveries[0].android.notification.channelId,'calls');
+  assert.equal(h.deliveries[0].android.ttl,60000);
 });
 test('no devices produces no notification',async()=>{
   const h=harness([]);await h.handlers.callAlert(h.event);assert.equal(h.deliveries.length,0);

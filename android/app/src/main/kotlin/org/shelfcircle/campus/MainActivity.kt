@@ -1,6 +1,8 @@
 package org.shelfcircle.campus
 
 import android.content.Intent
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.net.Uri
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
@@ -10,6 +12,12 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val alerts = getSystemService(NotificationManager::class.java)
+            for ((id, title) in mapOf("messages" to "Chat messages", "calls" to "Incoming video calls")) {
+                alerts.createNotificationChannel(NotificationChannel(id, title, NotificationManager.IMPORTANCE_HIGH))
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "shelfcircle/updates")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

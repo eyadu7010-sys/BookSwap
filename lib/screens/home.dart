@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'settings.dart';
 import '../widgets/update_button.dart';
 import 'dart:async';
@@ -9,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/book.dart';
 import '../services/shelf.dart';
+import '../services/inbox.dart';
 import '../widgets/actions.dart';
 import 'catalog.dart';
 import 'chat.dart';
@@ -23,27 +25,86 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeState extends ConsumerState<HomeScreen> {
   int tab = 0;
   String availability = 'All';
-  StreamSubscription<String>? tokens;
+  late final InboxFeed inbox;
+  final subscriptions = <StreamSubscription>[];
   @override
   void initState() {
     super.initState();
-    if (const String.fromEnvironment('FIREBASE_EMULATOR_HOST').isNotEmpty) {
-      return;
-    }
-    final user = uid;
+    inbox = InboxFeed(db, uid, showAlert);
+    if (const String.fromEnvironment('FIREBASE_EMULATOR_HOST').isNotEmpty) return;
     syncReaderName().catchError((Object _) {});
-    registerPush(user).catchError((Object e) {
-      if (mounted) notice(context, 'Push notifications unavailable.');
+    if (kIsWeb) return;
+
+    final messaging = FirebaseMessaging.instance;
+    updateToken();
+    subscriptions.addAll([
+      messaging.onTokenRefresh.listen(updateToken),
+      FirebaseMessaging.onMessage.listen(onPush),
+      FirebaseMessaging.onMessageOpenedApp.listen(openNotification),
+    ]);
+    messaging.getInitialMessage().then(openNotification).catchError((Object e) {
+      debugPrint('Could not read the launch notification: $e');
     });
-    tokens = FirebaseMessaging.instance.onTokenRefresh.listen((t) {
-      if (FirebaseAuth.instance.currentUser?.uid == user)
-        saveToken(user, t).catchError((Object _) {});
+  }
+
+  bool get active => mounted && FirebaseAuth.instance.currentUser?.uid == inbox.user;
+
+  Future<void> updateToken([String? token]) async {
+    try {
+      await registerPush(inbox.user, token);
+    } catch (e) {
+      if (!active) return;
+      if (token != null) return notice(context, 'Could not register this device for alerts.');
+      const unavailable =
+          'Push notifications unavailable. Check Google Play services and your connection.';
+      notice(context, e is StateError ? e.message : unavailable);
+    }
+  }
+
+  void onPush(RemoteMessage message) {
+    final data = message.data;
+    final id = data['thread'], event = data['eventId'];
+    if (id is! String || event is! String || data['recipient'] != inbox.user) return;
+    final call = data['kind'] == 'call';
+    final at = Timestamp.fromDate(message.sentTime ?? DateTime.now());
+    if (inbox.activity.shouldAlert(id, call, event, at)) showAlert(id, call);
+  }
+
+  void openNotification(RemoteMessage? message) {
+    final id = message?.data['thread'];
+    final recipient = message?.data['recipient'];
+    if (id is String && (recipient == null || recipient == inbox.user)) openThread(id);
+  }
+
+  void showAlert(String id, bool call) {
+    if (!active || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(call ? 'Incoming video call' : 'New message'),
+        duration: Duration(seconds: call ? 20 : 5),
+        action: SnackBarAction(label: 'Open chat', onPressed: () => openThread(id)),
+      ),
+    );
+  }
+
+  Future<void> openThread(String id) async {
+    if (!active || id.isEmpty || id.contains('/')) return;
+    await attempt(context, () async {
+      final data = (await db.collection('threads').doc(id).get()).data();
+      if (!active || data == null || !(data['members'] as List).contains(inbox.user)) return;
+      final names = await resolveNames(data);
+      if (active) await openPage(context, chatFor(id, data['members'], names));
     });
   }
 
   @override
   void dispose() {
-    tokens?.cancel();
+    inbox.dispose();
+    for (final subscription in subscriptions) {
+      subscription.cancel();
+    }
     super.dispose();
   }
 
@@ -181,9 +242,7 @@ class _HomeState extends ConsumerState<HomeScreen> {
               contentPadding: const EdgeInsets.all(12),
               leading: const Icon(Icons.auto_stories_outlined),
               title: Text(l.title),
-              subtitle: Text(
-                'Wants ${l.wantedTitle}\n${l.name} · ${l.condition} · ${l.status}',
-              ),
+              subtitle: Text('Wants ${l.wantedTitle}\n${l.name} · ${l.condition} · ${l.status}'),
               onTap: () => detail(l),
             ),
           ),
@@ -220,7 +279,7 @@ class _HomeState extends ConsumerState<HomeScreen> {
         ],
       ),
       body: tab == 2
-          ? const Inbox()
+          ? Inbox(feed: inbox)
           : shelf.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(
@@ -251,40 +310,39 @@ class _HomeState extends ConsumerState<HomeScreen> {
   }
 }
 
-class Inbox extends StatefulWidget {
-  const Inbox({super.key});
+class Inbox extends StatelessWidget {
+  final InboxFeed feed;
+  const Inbox({super.key, required this.feed});
   @override
-  State<Inbox> createState() => _InboxState();
-}
-
-class _InboxState extends State<Inbox> {
-  late final threads = db
-      .collection('threads')
-      .where('members', arrayContains: uid)
-      .snapshots();
-  @override
-  Widget build(BuildContext context) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-    stream: threads,
-    builder: (c, s) {
-      if (s.hasError) return Center(child: Text(s.error.toString()));
-      if (!s.hasData) return const Center(child: CircularProgressIndicator());
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: feed,
+    builder: (c, _) {
+      if (feed.error != null) return Center(child: Text(feed.error.toString()));
+      final threads = feed.threads;
+      if (threads == null) return const Center(child: CircularProgressIndicator());
       return ListView(
         children: [
           const PageHeading('Inbox', 'Arrange handoffs and inspect copies by video.'),
-          if (s.data!.docs.isEmpty)
+          if (threads.isEmpty)
             const ListTile(
               title: Text('No conversations yet'),
               subtitle: Text('Open a listing and message its owner.'),
             ),
-          for (final d in s.data!.docs) ConversationTile(key: ValueKey(d.id), thread: d),
+          for (final d in threads) ConversationTile(key: ValueKey(d.id), thread: d),
         ],
       );
     },
   );
 }
 
+ChatScreen chatFor(String id, List members, Map<String, String> names) {
+  if (members.length == 3) return ChatScreen(id: id, title: 'Swap circle', names: names);
+  final peer = members.firstWhere((m) => m != uid);
+  return ChatScreen(id: id, title: names[peer] ?? 'Reader');
+}
+
 class ConversationTile extends StatefulWidget {
-  final QueryDocumentSnapshot<Map<String, dynamic>> thread;
+  final ThreadDoc thread;
   const ConversationTile({super.key, required this.thread});
   @override
   State<ConversationTile> createState() => _ConversationTileState();
@@ -297,20 +355,14 @@ class _ConversationTileState extends State<ConversationTile> {
     future: names,
     builder: (c, s) {
       final members = List<String>.from(widget.thread['members']);
-      final group = members.length == 3;
-      final peers = members
-          .where((m) => m != uid)
-          .map((m) => s.data?[m] ?? 'Reader')
-          .join(' & ');
-      final title = group ? 'Swap circle' : peers;
+      final chat = chatFor(widget.thread.id, members, s.data ?? {});
+      final group = chat.names != null;
+      final peers = members.where((m) => m != uid).map((m) => s.data?[m] ?? 'Reader').join(' & ');
       return ListTile(
         leading: Icon(group ? Icons.groups : Icons.chat_bubble_outline),
-        title: Text(title),
+        title: Text(chat.title),
         subtitle: group ? Text(peers) : null,
-        onTap: () => openPage(
-          c,
-          ChatScreen(id: widget.thread.id, title: title, names: group ? s.data ?? {} : null),
-        ),
+        onTap: () => openPage(c, chat),
       );
     },
   );

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'actions.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -55,6 +56,7 @@ class _UpdateButtonState extends State<UpdateButton> {
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) return const SizedBox.shrink();
     final icon = checking
         ? const SizedBox.square(
             dimension: 20,

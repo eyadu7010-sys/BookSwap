@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/book.dart';
@@ -14,7 +15,10 @@ class Catalog {
       'fields': 'key,title,author_name,first_publish_year,cover_i',
     });
     final reply = await client
-        .get(uri, headers: {'User-Agent': 'ShelfCircle/1.0 (campus book exchange)'})
+        .get(
+          uri,
+          headers: kIsWeb ? null : {'User-Agent': 'ShelfCircle/1.0 (campus book exchange)'},
+        )
         .timeout(const Duration(seconds: 12));
     if (reply.statusCode != 200)
       throw http.ClientException('Catalog returned HTTP ${reply.statusCode}', uri);

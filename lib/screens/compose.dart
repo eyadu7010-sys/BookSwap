@@ -1,4 +1,5 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/book.dart';
@@ -14,7 +15,7 @@ class ComposeScreen extends StatefulWidget {
 
 class _ComposeState extends State<ComposeScreen> {
   Book? have, want;
-  File? photo;
+  Uint8List? photo;
   String condition = 'Good';
   bool busy = false;
   Future<void> pick(bool offered) async {
@@ -65,17 +66,24 @@ class _ComposeState extends State<ComposeScreen> {
           onChanged: (s) => setState(() => condition = s!),
         ),
         const SizedBox(height: 12),
-        if (photo != null) Image.file(photo!, height: 160),
+        if (photo != null) Image.memory(photo!, height: 160),
         OutlinedButton.icon(
           icon: const Icon(Icons.camera_alt_outlined),
           label: Text(photo == null ? 'Add a photo' : 'Replace photo'),
           onPressed: () => attempt(context, () async {
             final f = await ImagePicker().pickImage(
-              source: ImageSource.camera,
+              source: kIsWeb ? ImageSource.gallery : ImageSource.camera,
               maxWidth: 1400,
               imageQuality: 75,
             );
-            if (f != null && mounted) setState(() => photo = File(f.path));
+            if (f == null) return;
+            final bytes = await f.readAsBytes();
+            if (!mounted) return;
+            if (kIsWeb && (bytes.length < 2 || bytes[0] != 255 || bytes[1] != 216)) {
+              notice(context, 'Choose a JPEG cover photo.');
+              return;
+            }
+            setState(() => photo = bytes);
           }),
         ),
         const SizedBox(height: 20),
